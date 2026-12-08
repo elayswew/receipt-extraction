@@ -36,7 +36,8 @@ PaddleOCR candidates for each receipt. The neural network got **23 more receipts
 
 **Why 95 receipts?** The official test split contains 100 receipts. The repository's
 parser found a labeled grand total (`gt_parse.total.total_price`) on 95. The other
-five had no total to score against. All 95 labeled receipts counted, including any
+five had no total to score against (zero-based test rows 9, 37, 39, 57, and 76).
+All 95 labeled receipts counted, including any
 for which OCR missed the correct amount.
 
 **What counted as correct?** Each ranker returned at most one amount per receipt.
@@ -49,7 +50,51 @@ with ONNX Runtime. Both rankers trained on the same 5,282 amount candidates from
 See the [evaluated code revision](https://github.com/elayswew/receipt-extraction/tree/0d1b2880a806b90930cd7957fa8f924d42bc50dc)
 and the [CORD-v2 data revision](https://huggingface.co/datasets/naver-clova-ix/cord-v2/tree/7f0115a4b758a71d6473b8d085751692da2fef98/data).
 
-## Run
+## Verify the published counts
+
+From a clone of this repository, run the following command with Python 3.11.
+It needs no extra packages, model weights, or receipt images.
+
+```bash
+python3 benchmark/verify.py
+```
+
+```text
+Logistic regression: 43/95 (45.3%)
+MLP: 66/95 (69.5%)
+```
+
+The [per-receipt CSV](benchmark/predictions.csv) contains one row per labeled
+test receipt. The ID gives the test shard and its zero-based row index. The
+[verifier](benchmark/verify.py) recomputes each match from the ground truth and
+both predicted amounts, checks the saved flags, and counts unique receipt IDs.
+A blank prediction counts as a miss.
+
+## Reproduce the two-ranker benchmark
+
+Run these commands from the repository root in a clean environment. The recorded
+run used Python 3.11.5 on macOS arm64. The download is about 2.1 GB, plus Python
+dependencies. No API key or GPU is required.
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r benchmark/requirements.txt
+python benchmark/download.py
+python benchmark/reproduce.py extract
+python benchmark/reproduce.py score
+python benchmark/verify.py .benchmark-work/receipt-run/predictions.csv --compare-published
+```
+
+The [downloader](benchmark/download.py) checks SHA-256 hashes for the exact
+dataset shards and model files. The [benchmark driver](benchmark/reproduce.py)
+extracts the OCR candidates once, trains both rankers on the same examples,
+and writes fresh predictions and a results summary under
+`.benchmark-work/receipt-run/`. The committed CSV stays unchanged. Seed 42
+is fixed. The last command compares every CSV field by receipt ID and reports
+any differences. Refitting on different hardware or library versions can change predictions.
+
+## Run the original experiment with Donut
 
 ```bash
 pip install -r requirements.txt
