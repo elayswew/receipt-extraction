@@ -50,6 +50,35 @@ with ONNX Runtime. Both rankers trained on the same 5,282 amount candidates from
 See the [evaluated code revision](https://github.com/elayswew/receipt-extraction/tree/0d1b2880a806b90930cd7957fa8f924d42bc50dc)
 and the [CORD-v2 data revision](https://huggingface.co/datasets/naver-clova-ix/cord-v2/tree/7f0115a4b758a71d6473b8d085751692da2fef98/data).
 
+### Where the 29 neural ranker errors occurred
+
+The neural pipeline returned an incorrect total on 29 of the 95 scored receipts.
+For each miss, we checked whether any OCR candidate matched the labeled total
+under the same amount-string normalization used for scoring.
+
+| What happened | Receipts | What the ranker could do |
+|---|---:|---|
+| The OCR candidates did not contain the correct total. | 14 | No choice from the candidate list could produce an exact match. |
+| The OCR candidates contained the correct total, but the neural ranker selected a different amount. | 15 | Choosing a different candidate could have recovered the total. |
+
+The correct total appeared among the candidates on **81/95 receipts (85.3%)**.
+The neural ranker chose it on **66/81 (81.5%)** of those receipts, giving **66/95
+(69.5%)** end to end. Candidate generation includes OCR and numeric parsing, so
+the 14 misses alone do not identify which step lost the amount.
+
+<details>
+<summary>Inspect the 29 receipts by test-set row</summary>
+
+These zero-based row numbers are the suffixes of the receipt IDs in the
+[prediction CSV](benchmark/predictions.csv). After running the benchmark below,
+the corresponding `test-*.json` files in `.benchmark-work/receipt-run/` contain
+the original candidate strings (`candidates[].amount_str`) and labeled totals (`gt`).
+
+- Correct total absent from candidates (14): 14, 17, 20, 24, 30, 31, 35, 40, 45, 59, 74, 75, 83, 89.
+- Correct total available but ranked incorrectly (15): 4, 13, 19, 21, 29, 55, 56, 64, 69, 70, 71, 72, 85, 91, 92.
+
+</details>
+
 ## Verify the published counts
 
 From a clone of this repository, run the following command with Python 3.11.
