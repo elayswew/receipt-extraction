@@ -23,6 +23,42 @@ subtotal or change amount that was also on the receipt?
    - **Geometric:** x/y position, distance to the nearest "total" label
 4. An **MLP ranker** scores candidates; the highest score is the predicted total
 
+## Same-row rule on unseen validation receipts
+
+We froze the [matching rule](same_row.py) and [evaluation protocol](benchmark/validation_protocol.md)
+before scoring the official [CORD-v2 validation split](https://huggingface.co/datasets/naver-clova-ix/cord-v2/tree/7f0115a4b758a71d6473b8d085751692da2fef98/data).
+Earlier experiments used training and test receipts. Both methods below use the same
+seed-42 neural ranker, a single OCR pass per image and the original strict total-string metric.
+
+| Method | Correct totals | Strict exact match |
+|---|---:|---:|
+| Original MLP | 72/98 | 73.5% |
+| Same MLP with same-row matching | 75/98 | 76.5% |
+
+Of 100 validation receipts, 2 had no labeled total after duplicate screening.
+We excluded 0 exact pixel duplicates of train/test images and
+0 duplicates within validation. All 98 remaining receipts counted.
+The rule fixed **6** predictions and turned **3** correct predictions into errors.
+Both versions were correct on 69 and both were wrong on 20.
+These figures describe a separate batch from the 95 previously scored test receipts.
+
+The rule looks for one numeric candidate to the right of a recognized total label.
+Their boxes must overlap vertically by at least half the height of the shorter box.
+Specific phrases such as `GRAND TOTAL` take priority over `TOTAL`. When there is no
+unique match or equally specific labels disagree, the MLP supplies the prediction.
+
+To check all decisions in the [per-receipt ledger](benchmark/validation_predictions.csv)
+with Python 3.11 and no third-party packages:
+
+```bash
+python3 benchmark/validation.py --verify benchmark/validation_predictions.csv
+```
+
+To rerun from images, follow [the benchmark setup](#reproduce-the-two-ranker-benchmark)
+through the `extract` step, then run `python benchmark/validation.py`. It downloads
+the pinned validation shard, checks image hashes, reproduces all 95 published MLP
+predictions and writes fresh results to `.benchmark-work/validation-run/predictions.csv`.
+
 ## Results on held-out CORD-v2 receipts
 
 The three-layer neural network selected the correct total on **66 of 95 receipts (69.5%)**.
@@ -141,7 +177,8 @@ ranking and scoring functions with a CPU/ONNX driver.
 | `utils.py` | Amount parsing, numeric conversion, evaluation metrics |
 | `features.py` | PaddleOCR candidate extraction + feature engineering |
 | `models.py` | MLP ranker, logistic baseline, Donut predictor |
-| `main.py` | End-to-end training, evaluation, three-model comparison |
+| `same_row.py` | Match total labels to amount boxes, with an MLP fallback |
+| `main.py` | End-to-end experiment including the original and layout-assisted rankers |
 
 ## Limitations & Future Work
 
