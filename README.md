@@ -9,10 +9,9 @@ Built and evaluated on the [CORD-v2](https://huggingface.co/datasets/naver-clova
 
 ## Why this approach
 
-End-to-end transformers like Donut reach ~92% accuracy but are GPU-heavy and costly to
-deploy. This project asks whether a cheaper OCR + ranking pipeline can get close enough
-to be viable for real accounting workflows, where a confidence-based human-in-the-loop
-step can cover the remaining gap.
+The pipeline separates reading a receipt from choosing its grand total. This makes it
+possible to inspect each mistake. Did OCR miss the amount, or did the ranker select a
+subtotal or change amount that was also on the receipt?
 
 ## Pipeline
 
@@ -24,21 +23,31 @@ step can cover the remaining gap.
    - **Geometric:** x/y position, distance to the nearest "total" label
 4. An **MLP ranker** scores candidates; the highest score is the predicted total
 
-## Results (CORD-v2 test set)
+## Results on held-out CORD-v2 receipts
 
-| Model | OCR | Ranker | Strict EM |
-|-------|-----|--------|-----------|
-| Donut (SOTA) | end-to-end | transformer | 92.6% |
-| **Proposed** | **PaddleOCR** | **MLP** | **~64–68%** |
-| Baseline | PaddleOCR | Logistic Reg. | 45.3% |
-| Baseline | EasyOCR | MLP | 35.8% |
+The three-layer neural network selected the correct total on **66 of 95 receipts (69.5%)**.
+Logistic regression selected it on **43 of 95 (45.3%)**. Both rankers saw the same
+PaddleOCR candidates for each receipt. The neural network got **23 more receipts** right.
 
-Key findings:
-- **OCR quality is the bottleneck.** Oracle Recall — the upper bound where the correct
-  total appears among candidates — rose from 62.1% (EasyOCR) to **85.3% (PaddleOCR)**.
-- **The MLP beats the logistic baseline by ~20%**, showing non-linear ranking matters.
-- **Geometric features help.** An ablation adding spatial features (x-axis alignment,
-  distance to keywords) improved accuracy over a purely numeric/semantic set.
+| Ranker | Correct totals | Receipts scored | Strict exact match |
+|---|---:|---:|---:|
+| Logistic regression | 43 | 95 | 45.3% |
+| Three-layer neural network (MLP) | 66 | 95 | 69.5% |
+
+**Why 95 receipts?** The official test split contains 100 receipts. The repository's
+parser found a labeled grand total (`gt_parse.total.total_price`) on 95. The other
+five had no total to score against. All 95 labeled receipts counted, including any
+for which OCR missed the correct amount.
+
+**What counted as correct?** Each ranker returned at most one amount per receipt.
+Its prediction and the labeled total had to match exactly after the repository's
+[amount-string normalization](utils.py). A missing prediction counted as incorrect.
+
+**Run details.** This was one CPU run with random seed 42, using PaddleOCR 2.7.3
+with ONNX Runtime. Both rankers trained on the same 5,282 amount candidates from
+677 training receipts. Donut and EasyOCR were outside the scope of this comparison.
+See the [evaluated code revision](https://github.com/elayswew/receipt-extraction/tree/0d1b2880a806b90930cd7957fa8f924d42bc50dc)
+and the [CORD-v2 data revision](https://huggingface.co/datasets/naver-clova-ix/cord-v2/tree/7f0115a4b758a71d6473b8d085751692da2fef98/data).
 
 ## Run
 
@@ -47,9 +56,9 @@ pip install -r requirements.txt
 python main.py
 ```
 
-A GPU is recommended (PaddleOCR + Donut + training). The original experiments ran on
-Colab with a T4. Exact numbers vary slightly with PaddleOCR version and random
-initialization.
+The command above runs the full experiment, including Donut. A GPU is recommended
+for that workflow. The two-ranker benchmark above used the repository's feature,
+ranking and scoring functions with a CPU/ONNX driver.
 
 ## Project Structure
 
@@ -62,7 +71,7 @@ initialization.
 
 ## Limitations & Future Work
 
-- Capped by OCR recall (85.3%); remaining errors are ranker selection mistakes on hard
-  distractors (subtotal, cash, change).
+- A ranker can only choose amounts that OCR captured. Even when the total is present,
+  a subtotal, cash payment or change amount can outrank it.
 - Future: layout-aware models (GNN over text boxes), locale-aware number normalization,
   and a confidence-threshold router for human-in-the-loop deployment.
