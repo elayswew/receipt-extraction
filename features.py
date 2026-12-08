@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from utils import amount_to_float
+from same_row import match_same_row
 
 TOTAL_KEYWORDS = ["total", "amount due", "grand total", "balance due", "amount", "total price"]
 NEGATIVE_KEYWORDS = ["tax", "change", "cash", "subtotal", "discounts", "vis", "mastercard"]
@@ -13,11 +14,20 @@ NUM_PATTERN = re.compile(r"[-+]?\d[\d,.\s]*\d")
 
 def extract_candidates(image, ocr_engine):
     """Run PaddleOCR and build an 8-dim feature vector per numeric candidate."""
+    return _extract(image, ocr_engine, layout=False)[0]
+
+
+def extract_with_layout(image, ocr_engine):
+    """One OCR pass for both the baseline candidates and optional layout override."""
+    return _extract(image, ocr_engine, layout=True)
+
+
+def _extract(image, ocr_engine, layout):
     img = np.array(image.convert("RGB"))
     h, w, _ = img.shape
     result = ocr_engine.ocr(img, cls=True)
     if not result or result[0] is None:
-        return []
+        return [], None
     lines = result[0]
 
     # Vertical positions of lines containing a "total" keyword
@@ -29,7 +39,8 @@ def extract_candidates(image, ocr_engine):
             kw_y.append((min(ys) + max(ys)) / 2.0 / h)
 
     candidates = []
-    for coords, (text, conf) in lines:
+    line_ids = []
+    for idx, (coords, (text, conf)) in enumerate(lines):
         t = str(text).strip()
         matches = list(NUM_PATTERN.finditer(t))
         if not matches:
@@ -61,4 +72,6 @@ def extract_candidates(image, ocr_engine):
                 min_dist,                                    # geometric: dist to total label
             ]
             candidates.append({"amount_str": amt, "value": val, "feats": feats})
-    return candidates
+            if layout:
+                line_ids.append(idx)
+    return candidates, match_same_row(lines, candidates, line_ids, w) if layout else None

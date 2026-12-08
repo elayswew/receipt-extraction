@@ -13,7 +13,7 @@ from paddleocr import PaddleOCR
 import logging
 
 from utils import amount_to_float, get_gt_total, evaluate_metrics
-from features import extract_candidates
+from features import extract_candidates, extract_with_layout
 from models import train_mlp, train_logistic, predict_mlp, predict_logistic, predict_donut
 
 logging.getLogger("ppocr").setLevel(logging.ERROR)
@@ -54,6 +54,7 @@ def main():
     # --- Evaluate all three models ---
     print("Evaluating...")
     gts, donut_preds, lr_preds, mlp_preds = [], [], [], []
+    same_row_preds = []
     oracle, n = 0, 0
     for item in tqdm(cord["test"], total=MAX_TEST_SAMPLES):
         if n >= MAX_TEST_SAMPLES:
@@ -62,12 +63,13 @@ def main():
         if not gt:
             continue
         gt_v = amount_to_float(gt)
-        cands = extract_candidates(item["image"], ocr)
+        cands, override = extract_with_layout(item["image"], ocr)
         if gt_v and any(c["value"] and abs(c["value"] - gt_v) <= 0.01 * max(1, abs(gt_v)) for c in cands):
             oracle += 1
         donut_preds.append(predict_donut(item["image"], processor, donut, device))
         lr_preds.append(predict_logistic(cands, logistic))
         mlp_preds.append(predict_mlp(cands, mlp, device))
+        same_row_preds.append(override if override is not None else mlp_preds[-1])
         gts.append(gt)
         n += 1
 
@@ -76,7 +78,8 @@ def main():
     print("=" * 55)
     for name, preds in [("Donut", donut_preds),
                         ("PaddleOCR + Logistic", lr_preds),
-                        ("PaddleOCR + MLP", mlp_preds)]:
+                        ("PaddleOCR + MLP", mlp_preds),
+                        ("PaddleOCR + MLP + same-row rule", same_row_preds)]:
         m = evaluate_metrics(gts, preds)
         print(f"\n{name}")
         print(f"  Strict EM : {m['strict_em']:.4f}")

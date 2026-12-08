@@ -21,13 +21,9 @@ for envkey in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREAD
     os.environ[envkey] = "1"
 
 
-def extract(path):
+def make_ocr():
     import onnxruntime as ort
-    import pyarrow.parquet as pq
-    from PIL import Image
     from paddleocr import PaddleOCR
-    from features import extract_candidates
-    from utils import get_gt_total
 
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 2
@@ -36,7 +32,7 @@ def extract(path):
     ort.InferenceSession = partial(
         ort.InferenceSession, sess_options=opts, providers=["CPUExecutionProvider"]
     )
-    ocr = PaddleOCR(
+    return PaddleOCR(
         lang="en",
         use_angle_cls=True,
         use_gpu=False,
@@ -47,6 +43,15 @@ def extract(path):
             for k in ("det", "rec", "cls")
         },
     )
+
+
+def extract(path):
+    import pyarrow.parquet as pq
+    from PIL import Image
+    from features import extract_candidates
+    from utils import get_gt_total
+
+    ocr = make_ocr()
     p = pq.ParquetFile(path)
     for i, batch in enumerate(p.iter_batches(batch_size=1, use_threads=False)):
         dest = RUN / f"{path.stem}_{i:03}.json"
@@ -68,13 +73,11 @@ def extract(path):
     print("DONE", path.stem, flush=True)
 
 
-def score():
+def fit_rankers():
     import numpy as np
     import torch
-    from models import train_logistic, train_mlp, predict_logistic, predict_mlp
-    from utils import evaluate_metrics, amount_to_float
-    import pyarrow.parquet as pq
-    from importlib.metadata import version
+    from models import train_logistic, train_mlp
+    from utils import amount_to_float
 
     random.seed(42)
     np.random.seed(42)
@@ -82,16 +85,6 @@ def score():
     torch.set_num_threads(2)
     torch.use_deterministic_algorithms(True)
     dev = torch.device("cpu")
-    files = sorted(DATA.glob("*.parquet"))
-    if len(files) != 5:
-        raise ValueError(
-            "Expected four training shards and one test shard. Run benchmark/download.py first."
-        )
-    for p in files:
-        assert (
-            len(list(RUN.glob(p.stem + "_*.json")))
-            == pq.ParquetFile(p).metadata.num_rows
-        )
     X, y = [], []
     train_scanned = 0
     train_used = 0
@@ -114,6 +107,26 @@ def score():
             y.extend(labels)
     mlp = train_mlp(X, y, dev)
     lr = train_logistic(X, y)
+    return mlp, lr, dev, train_scanned, train_used, len(X)
+
+
+def score():
+    from models import predict_logistic, predict_mlp
+    from utils import evaluate_metrics
+    import pyarrow.parquet as pq
+    from importlib.metadata import version
+
+    files = sorted(DATA.glob("*.parquet"))
+    if len(files) != 5:
+        raise ValueError(
+            "Expected four training shards and one test shard. Run benchmark/download.py first."
+        )
+    for p in files:
+        assert (
+            len(list(RUN.glob(p.stem + "_*.json")))
+            == pq.ParquetFile(p).metadata.num_rows
+        )
+    mlp, lr, dev, train_scanned, train_used, candidate_count = fit_rankers()
     records = []
     for path in sorted(RUN.glob("test-*.json")):
         row = json.loads(path.read_text())
@@ -158,7 +171,7 @@ def score():
         seed=42,
         train_receipts_scanned=train_scanned,
         train_receipts_contributing=train_used,
-        training_candidates=len(X),
+        training_candidates=candidate_count,
         metric="receipt-level strict exact match after upstream amount-string normalization",
         dataset_commit="7f0115a4b758a71d6473b8d085751692da2fef98",
         source_commit="0d1b2880a806b90930cd7957fa8f924d42bc50dc",
